@@ -22,23 +22,37 @@ body{
 @keyframes screenin{from{opacity:.35}}
 
 /* ————— ① 相机屏 ————— */
-#camScreen{background:#000}
-/* 取景窗:独立容器留出上下工具栏,不再全屏铺满 */
-#vfBox{position:relative;flex:1;margin:8px 10px 0;border-radius:16px;overflow:hidden;background:#111}
+/* 取景窗固定 3:4 = 成片比例,所见即所得。以前铺满竖屏(约 3:5.5),成片比看到的多出左右各 ~13%,
+   取景框和九宫格也跟着被裁。现在任何比例的相机帧经 object-fit:cover 都正好露出中央 3:4,
+   即 grabFrame 的裁切,所有"屏幕↔画面"的 cover 映射原样成立。
+   宽度受屏高限制(矮/横屏不溢出),上下留白由 space-between 均摊 */
+#camScreen{background:#000;justify-content:space-between}
+#vfBox{position:relative;width:min(calc(100% - 20px), calc((100vh - 210px) * .75));aspect-ratio:3/4;align-self:center;margin:8px 0;border-radius:16px;overflow:hidden;background:#111;touch-action:none}
 #vfBox #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:filter .3s,opacity .25s}
 #vfBox #video.live{opacity:1}
 /* 前摄镜像:预览照镜子,成片 grabFrame 同样翻转,两者方向一致 */
 #vfBox #video.mirrored{transform:scaleX(-1)}
 /* WebGL 美颜预览层:盖在 video 下,开启时 video 藏起由它显示;点击穿透保对焦 */
 #vfBox #warpCv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-#vfWrap{position:absolute;pointer-events:none}
+/* 取景邮票框:贴着取景窗内沿 5px 的示意线(窗=成片区域),圆角随邮票外形走;九宫格同区域 */
+#vfWrap{position:absolute;inset:5px;pointer-events:none}
 #vfOuter{position:absolute;inset:0;border:2px dashed rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(0,0,0,.2),inset 0 0 26px rgba(0,0,0,.14)}
-#vfInner{position:absolute;border:1px dashed rgba(255,255,255,.55)}
 #focusRing{position:absolute;width:74px;height:74px;margin:-37px 0 0 -37px;border:2px solid rgba(255,255,255,.95);border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.3);pointer-events:none;opacity:0}
-#focusRing.on{animation:fz .6s ease-out}
-#focusRing.locked{animation:fz .45s ease-out;border-color:rgba(255,214,79,.98)}
+#focusRing.locked{animation:fz .9s ease-out;border-color:rgba(255,214,79,.98)}
+/* 扫描对焦要 1~2.5s:黄环出现前环常驻脉动,免得"点了没反应" */
+#focusRing.focusing{animation:fpulse 1s ease-in-out infinite}
+#focusRing i{position:absolute;top:104%;left:50%;transform:translateX(-50%);font-style:normal;font-size:13px;color:#fff;text-shadow:0 1px 4px #000;white-space:nowrap}
+#focusRing.locked i{color:#ffd64f}
 @keyframes fz{0%{opacity:1;transform:scale(1.55)}70%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1)}}
+@keyframes fpulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(1.12)}}
+/* 定焦锁定常驻标:点按=锁死到下次点按/拍照,不标出来用户挪了机器只会觉得"对不准" */
+#lockTag{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:2;border:none;border-radius:999px;background:rgba(255,214,79,.92);color:#3a2c00;font-size:12px;font-weight:600;padding:5px 12px;box-shadow:0 2px 8px rgba(0,0,0,.3);cursor:pointer}
+.vf-chip{position:absolute;right:10px;top:10px;z-index:2;border:none;border-radius:999px;background:rgba(0,0,0,.45);color:#fff;font-size:13px;font-weight:600;padding:6px 12px;backdrop-filter:blur(6px);cursor:pointer}
+/* 取景状态层:起流中/没权限/起不来——黑框不再哑巴 */
+.vf-status{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;color:#bbb;font-size:14px;text-align:center;letter-spacing:1px;pointer-events:none}
+.vf-status button{pointer-events:auto}
 #torchBtn.on{background:rgba(255,214,79,.92)}
+#grid9{position:absolute;inset:5px;pointer-events:none}
 #grid9 div{position:absolute;background:rgba(255,255,255,.38);box-shadow:0 0 1px rgba(0,0,0,.25)}
 #grid9 .h1{left:0;right:0;top:33.33%;height:1px}
 #grid9 .h2{left:0;right:0;top:66.66%;height:1px}
@@ -70,7 +84,6 @@ body{
   position:absolute;top:-2px;right:-4px;min-width:18px;height:18px;padding:0 4px;
   border-radius:9px;background:#e5484d;color:#fff;font-size:11px;line-height:18px;font-weight:600;
 }
-.side-spacer{width:44px;flex:none}
 .shutter{
   width:92px;height:92px;border-radius:50%;border:6px solid #fff;
   background:rgba(255,255,255,.22);cursor:pointer;box-shadow:0 0 0 2px rgba(0,0,0,.15);
@@ -165,6 +178,7 @@ body{
 #stampScreen.dark-bg .text-btn.on{color:#e8c9a0}
 .text-btn.light{color:#f3ecdd}
 .text-btn.danger{color:#ff8a8a}
+.stamp-actions .text-btn{padding:12px 7px} /* 7 个操作挤两行,点按区垫高到 42px */
 
 /* ————— 定制抽屉 ————— */
 .drawer{position:fixed;inset:0;z-index:15;display:flex;align-items:flex-end;pointer-events:none}
@@ -180,6 +194,10 @@ body{
 .drawer.on-stamp .drawer-panel{max-height:56%} /* 邮票屏定制:压矮抽屉,票面留在上半屏 */
 .drawer-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px}
 .drawer-head span{font-weight:700;letter-spacing:1px;font-size:16px}
+/* 抽屉有 27 节、要滚 4~6 屏:顶部常驻分类条一点就跳 */
+.drawer-nav{position:sticky;top:-14px;z-index:3;display:flex;gap:6px;overflow-x:auto;padding:8px 0 10px;margin-bottom:2px;background:#fbf6ea;scrollbar-width:none}
+.drawer-nav::-webkit-scrollbar{display:none}
+.drawer-nav .chip{flex:none;padding:6px 12px;font-size:12px}
 #drawerClose{border:none;background:var(--accent);color:#fff;border-radius:999px;padding:8px 20px;font-size:14px;cursor:pointer}
 .sec{margin:13px 0}
 .sec-t{font-size:12px;color:#8b7f66;letter-spacing:2px}
@@ -281,17 +299,20 @@ body{
   <div id="vfBox">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="warpCv" class="hidden" aria-hidden="true"></canvas>
+    <div id="vfStatus" class="vf-status hidden" aria-live="polite"><div id="vfStatusTxt"></div><button id="vfRetryBtn" class="primary-btn hidden">重试</button></div>
     <div id="vfWrap" class="hidden" aria-hidden="true"><div id="vfOuter"></div></div>
     <div id="grid9" class="hidden" aria-hidden="true"><div class="h1"></div><div class="h2"></div><div class="v1"></div><div class="v2"></div></div>
     <div id="faceLayer" aria-hidden="true"></div>
     <canvas id="makeupCv" aria-hidden="true"></canvas>
-    <div id="focusRing" aria-hidden="true"></div>
+    <button id="zoomBtn" class="vf-chip hidden" aria-label="变焦倍率">1×</button>
+    <button id="lockTag" class="hidden" aria-label="解除对焦锁定"></button>
+    <div id="focusRing" aria-hidden="true"><i></i></div>
     <div id="countdown" class="hidden"></div>
   </div>
   <footer class="cam-bottombar">
     <button id="albumBtn" class="icon-btn" aria-label="我的邮册">📮<span id="albumBadge" class="badge hidden">0</span></button>
     <button id="shutterBtn" class="shutter" aria-label="拍一张"></button>
-    <button id="timerBtn" class="icon-btn" aria-label="定时拍摄">⏱️</button>
+    <button id="timerBtn" class="icon-btn" aria-label="定时拍摄">⏱️<span id="timerBadge" class="badge hidden"></span></button>
   </footer>
   <div id="flash"></div>
   <input id="fileInput" type="file" accept="image/*" hidden>
@@ -332,6 +353,7 @@ body{
   <div class="drawer-mask" id="drawerMask"></div>
   <div class="drawer-panel">
     <div class="drawer-head"><span>邮票定制</span><button id="drawerClose">完成</button></div>
+    <div class="drawer-nav" id="drawerNav"></div>
 
     <div class="sec"><div class="sec-t">模板 · 一键整套</div><div class="chips" id="tplChips"></div></div>
     <div class="sec"><div class="sec-t">整体风格 · 只换观感不动文案</div><div class="chips" id="styleChips"></div></div>
@@ -701,23 +723,70 @@ var EMOJI = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif'
 
 function idOf(arr, id) { return arr.find(function (x) { return x.id === id; }) || arr[0]; }
 
-// 当前定制(内存保存,拍下一张延续)
+// 当前定制:拍下一张延续,并跨启动保留(见下方 loadSettings/saveSettings)
 var settings = {
   issuer: '', issuerSub: '', value: '', valueColor: '#1c1a17',
   tplId: '', styleId: '',
   paper: 'ivory', backdrop: 'desk', shape: 'rect', window: 'rect',
   perf: 'classic', cut: 'cw', mark: 'standard', markSize: 1, markPos: 'random',
-  stampSize: 1, shutter: 'classic',
+  stampSize: 'm', shutter: 'classic', // 档位 id 必须对得上 SIZE_PRESETS,写数字会被 idOf 兜底成"小巧"
   beauty: '1', blurBg: '0', stickers: [], stickerSize: 1, skin: '0', thin: 0,
   timer: 0, shootMode: 'single', product: 'stamp', grid: '0', makeup: [],
   cardMsg: '见字如面,把今天的美好邮给你。',
-  markInk: 'fine', wear: [], stampAngle: 0,
+  markInk: 'fine', wear: [], stampAngle: 0, zoom: 1,
   textSel: 'value',
   textPos: { value: { dx: 0, dy: 0, rot: 0 }, issuer: { dx: 0, dy: 0, rot: 0 } }
 };
 
+/* 定制设置存盘:用户挑好的模板/文案/美颜下次打开还在。
+   refs.ids = 取值必须是某张表 id 的字段;refs.lists = 多选 id 数组;refs.skip = 一次性状态不跨启动 */
+var SET_REFS = {
+  ids: {
+    tplId: TEMPLATES, styleId: STYLES, paper: PAPERS, backdrop: BACKDROPS, shape: SHAPES, window: WINDOWS,
+    perf: PERF_STYLES, cut: CUT_MODES, mark: MARK_STYLES, markPos: MARK_POS, shutter: SHUTTER_STYLES,
+    beauty: BEAUTY, blurBg: BLUR_BG, skin: SKIN, product: PRODUCTS, grid: GRID_OPTS, stampSize: SIZE_PRESETS, markInk: MARK_INK
+  },
+  lists: { stickers: STICKERS, makeup: MAKEUP, wear: WEAR },
+  skip: { timer: 1, shootMode: 1 }
+};
+// 存档并回默认值:类型不符、引用了已下线选项的字段一律丢弃——旧存档/换过表后不会把新版带偏
+function mergeSettings(saved, base, refs) {
+  var out = {}, k, has = function (t, id) { return t.some(function (x) { return x.id === id; }); };
+  for (k in base) out[k] = base[k];
+  if (!saved || typeof saved !== 'object') return out;
+  for (k in base) {
+    var v = saved[k];
+    if (!(k in saved) || refs.skip[k] || typeof v !== typeof base[k]) continue;
+    if (refs.ids[k] && !has(refs.ids[k], v)) continue;
+    if (refs.lists[k]) { if (Array.isArray(v)) out[k] = v.filter(function (id) { return has(refs.lists[k], id); }); continue; }
+    out[k] = v;
+  }
+  var tp = out.textPos;
+  if (!tp || !tp.value || !tp.issuer || !isFinite(tp.value.dx) || !isFinite(tp.issuer.dy)) out.textPos = base.textPos;
+  if (typeof out.textPos.value.rot !== 'number') out.textPos = base.textPos;
+  out.textSel = out.textSel === 'issuer' ? 'issuer' : 'value';
+  out.zoom = Math.min(4, Math.max(1, +out.zoom || 1));
+  return out;
+}
+var SET_KEY = 'settingsV1', saveSetT = 0;
+function saveSettings() { // 防抖:一次操作里连改好几个字段只写一次
+  clearTimeout(saveSetT);
+  saveSetT = setTimeout(function () {
+    try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch (e) {}
+  }, 400);
+}
+function loadSettings() { // 没存过/存档损坏都返回 null:让启动流程走默认模板(mergeSettings 对 null 会返回默认值拷贝,不能直接当"有存档")
+  try {
+    var raw = localStorage.getItem(SET_KEY);
+    return raw ? mergeSettings(JSON.parse(raw), settings, SET_REFS) : null;
+  } catch (e) {}
+  return null;
+}
+['click', 'input', 'pointerup'].forEach(function (ev) { document.addEventListener(ev, saveSettings); }); // 所有改动都源于用户操作,统一挂在这里省得逐处调用
+
 var els = {};
-['video', 'warpCv', 'vfWrap', 'vfOuter', 'focusRing', 'torchBtn', 'grid9', 'gridChips', 'faceLayer', 'makeupCv', 'makeupChips', 'shapeFile', 'flash', 'timerBtn', 'countdown', 'fileInput', 'camScreen', 'stampScreen', 'albumScreen',
+['video', 'warpCv', 'vfWrap', 'vfOuter', 'focusRing', 'torchBtn', 'grid9', 'gridChips', 'faceLayer', 'makeupCv', 'makeupChips', 'shapeFile', 'flash', 'timerBtn', 'timerBadge', 'countdown', 'fileInput', 'camScreen', 'stampScreen', 'albumScreen',
+ 'vfStatus', 'vfStatusTxt', 'vfRetryBtn', 'zoomBtn', 'lockTag', 'drawerNav',
  'stampCanvas', 'cutter', 'stampHint', 'stampActions', 'retakeBtn', 'saveBtn', 'downloadBtn', 'editBtn', 'markToggleBtn',
  'albumBtn', 'albumBadge', 'flipBtn', 'fxBtn', 'uploadBtn', 'shutterBtn', 'backBtn', 'albumGrid',
  'albumEmpty', 'emptyBackBtn', 'albumCount2', 'viewer', 'viewerImg',
@@ -745,6 +814,14 @@ function show(screen, viaBack) {
   screen.style.animation = '';
   if (screen === els.albumScreen) renderAlbum();
   if (!viaBack) navPush(screen.id);
+  if (screen === els.camScreen) vfStatus(); // 回相机屏:同步取景状态层
+}
+/* 回相机屏:上一层就是相机时走 history.back()(不堆栈——以前每拍一张压两层,返回键要连按好几下才退得出),
+   否则(没有历史/上一 layer 不是相机)直接切屏 */
+function backToCam() {
+  var z = history.state && history.state.z;
+  if ((z === 'stampScreen' || z === 'albumScreen') && !navRestoring) navBack();
+  else show(els.camScreen);
 }
 
 /* ————— 返回键:切屏/开抽屉都压一条历史,系统返回=回上一层而非退出程序 —————
@@ -755,6 +832,9 @@ function navPush(z) {
   if (navRestoring) return;
   try { history.pushState({ z: z }, ''); } catch (e) {}
 }
+// 启动时界面一定是相机屏,但重载/进程恢复后历史栈顶可能还停在上一会的邮票屏/邮册屏:
+// 校正栈顶标记,否则第一次"返回"会弹回一个空的邮票屏
+try { history.replaceState({ z: 'camScreen' }, ''); } catch (e) {}
 function navBack() { // 主动关一层(完成/蒙层/取消):消费掉自己压的条目
   if (navRestoring) return;
   try { history.back(); } catch (e) {}
@@ -1683,7 +1763,7 @@ function finishCut() {
       thumpShow('✂ 已收 ' + n + '/4 · 回取景器继续拍');
       els.stampActions.classList.remove('show');
       setTimeout(function () {
-        if (current.view === 'stamp' && !els.stampScreen.classList.contains('hidden')) show(els.camScreen);
+        if (current.view === 'stamp' && !els.stampScreen.classList.contains('hidden')) backToCam();
       }, 1500);
       return;
     }
@@ -1742,26 +1822,42 @@ try {
 } catch (e) {}
 var STAMPCAM = NATIVE ? Capacitor.Plugins.StampCam : null;
 var natCv = null, natCtx = null, natAbort = null, natLastFrame = 0, natOpenAt = 0, natOpening = false;
+var natQueued = null; // 起流在飞时又来了新请求(典型:启动中点翻转):记下,这次收尾后追一次,以最后一次为准
+var natLock = null;   // 定焦锁定中的距离(米);null=连续对焦
+var natAfWait = null; // 在跑的点按对焦(快门要等它扫完)
+var camWhy = '';      // 最近一次起流为什么没画面:'perm'=没相机权限;'fail'=起不来;''=在起/正常
+var camStarting = false; // 网页路径起流在飞
 
 async function nativeOpen(want) {
-  if (natOpening) return false; // 在飞不重叠:看门狗/泵重试/启动三方都会调它
+  if (natOpening) { natQueued = want; return true; } // 在飞不重叠:看门狗/泵重试/启动/翻转都会调它
   natOpening = true;
+  camWhy = '';
+  vfStatus();
   natOpenAt = performance.now();
   natStop();
-  var r = null;
-  try { r = await STAMPCAM.open({ facing: want === 'user' ? 'front' : 'back' }); } catch (e) {}
-  if (!r || !r.streamUrl) { // HAL 冷启动偶发不开:歇 400ms 再试一次,别等下一轮看门狗
-    await new Promise(function (x) { setTimeout(x, 400); });
-    try { r = await STAMPCAM.open({ facing: want === 'user' ? 'front' : 'back' }); } catch (e) {}
+  lockHide();
+  var r = null, why = '';
+  for (var n = 0; n < 2 && !(r && r.streamUrl); n++) {
+    if (n) await new Promise(function (x) { setTimeout(x, 400); }); // HAL 冷启动偶发不开:歇 400ms 再试一次,别等下一轮看门狗
+    try { r = await STAMPCAM.open({ facing: want === 'user' ? 'front' : 'back' }); why = ''; }
+    catch (e) { why = String(e); }
+    if (why.indexOf('权限') >= 0) break; // 没权限:重试无意义,直接报给状态层
   }
   natOpening = false;
-  if (!r || !r.streamUrl) return false;
+  if (!r || !r.streamUrl) {
+    camWhy = why.indexOf('权限') >= 0 ? 'perm' : 'fail';
+    natQueued = null;
+    natLastFrame = 0; // 旧帧流已被上面的 natStop 掐掉:立刻按"没画面"算,状态层马上出
+    vfStatus();
+    return false;
+  }
   stream = null;
   facing = want;
-  flashMode = 'off'; els.torchBtn.classList.remove('on');
+  flashMode = 'off'; syncTorch();
   els.video.classList.toggle('mirrored', want === 'user');
-  els.video.classList.add('live');
   natPump(r.streamUrl);
+  if (settings.zoom > 1) STAMPCAM.setZoom({ ratio: settings.zoom }).catch(function () {});
+  if (natQueued && natQueued !== want) { var q = natQueued; natQueued = null; return nativeOpen(q); }
   return true;
 }
 
@@ -1769,12 +1865,45 @@ function natStop() {
   if (natAbort) { try { natAbort.abort(); } catch (e) {} natAbort = null; }
 }
 
+/* 取景状态层:没画面时告诉用户为什么、怎么办(启动中/没权限/起不来),一有画面自动隐藏。
+   以前相机起不来只有一个转瞬即逝的 toast,剩下就是黑框干等 */
+function camLive() {
+  if (!els.video.videoWidth) return false;
+  return !NATIVE || performance.now() - natLastFrame < 2500;
+}
+function vfStatus() {
+  var on = !els.camScreen.classList.contains('hidden') && !camLive();
+  els.vfStatus.classList.toggle('hidden', !on);
+  if (!on) return;
+  var t = stream && stream.getVideoTracks()[0];
+  var busy = NATIVE ? natOpening : (camStarting || !!(t && t.readyState === 'live')); // 流已接上等首帧:还算启动中
+  els.vfStatusTxt.textContent = busy ? '📷 相机启动中…' : camWhy === 'perm' ? '没有相机权限,开启后才能拍照' : '相机没起来';
+  els.vfRetryBtn.textContent = camWhy === 'perm' ? '去开启相机权限' : '重试';
+  els.vfRetryBtn.classList.toggle('hidden', busy);
+}
+els.vfRetryBtn.addEventListener('click', async function () {
+  if (camWhy === 'perm') {
+    if (NATIVE) {
+      var r = null;
+      try { r = await STAMPCAM.askCamera(); } catch (e) {}
+      if (r && r.granted) return nativeOpen(facing);
+      toast('请在系统设置里允许「邮票相机」使用相机');
+      return;
+    }
+    toast('请在浏览器的网址设置里允许使用摄像头'); // 浏览器拒绝过一次就不再弹窗,只能去站点设置改
+  }
+  restart(facing);
+});
+
 // MJPEG 帧泵:按 JPEG SOI/EOI 切帧(JPEG 熵编码内不会出现 FFD8/FFD9)→ 画到竖立画布
-// → captureStream 回喂 video。断流且相机屏还在 = 相机挂了,整链重开
+// → captureStream 回喂 video。一次读到的数据里可能攒着好几帧(主线程刚忙完/解码跟不上):
+// 只解码最新一帧,旧的直接丢——否则逐帧追帧,预览越拖越滞后。
+// 断流且相机屏还在 = 相机挂了,整链重开
 async function natPump(url) {
   natAbort = new AbortController();
   var ctl = natAbort;
   var buf = new Uint8Array(0);
+  var alive = true;
   try {
     var res = await fetch(url, { signal: ctl.signal });
     var rd = res.body.getReader();
@@ -1784,31 +1913,44 @@ async function natPump(url) {
       var nb = new Uint8Array(buf.length + got.value.length);
       nb.set(buf); nb.set(got.value, buf.length); buf = nb;
       if (buf.length > 2097152) buf = new Uint8Array(0); // 找不到边界:丢弃防涨死
-      for (;;) {
-        var s = findBytes(buf, 0xFF, 0xD8), e = s < 0 ? -1 : findBytes(buf, 0xFF, 0xD9, s + 2);
-        if (s < 0 || e < 0) break;
-        var frame = buf.slice(s, e + 2);
-        buf = buf.slice(e + 2);
-        try {
-          var bm = await createImageBitmap(new Blob([frame], { type: 'image/jpeg' }));
-          natDraw(bm);
-          bm.close();
-          natLastFrame = performance.now();
-        } catch (err) {}
-      }
+      var f = latestFrame(buf);
+      buf = f.rest;
+      if (!f.frame) continue;
+      natLastFrame = performance.now(); // 帧在到=相机活着(不在相机屏只排空不解码,回相机屏下一帧就接上)
+      if (!els.vfStatus.classList.contains('hidden')) { camWhy = ''; vfStatus(); }
+      if (els.camScreen.classList.contains('hidden')) continue;
+      try {
+        var bm = await createImageBitmap(new Blob([f.frame], { type: 'image/jpeg' }));
+        natDraw(bm);
+        bm.close();
+      } catch (err) {}
     }
+    alive = false; // 对端正常关流(原生侧会话被掐):同样算故障,要重开
   } catch (e) {
-    // 断流且相机屏还在 = 相机挂了,整链重开;≥3s 退避,别把相机搅死
-    if (!ctl.signal.aborted && !els.camScreen.classList.contains('hidden')
-      && performance.now() - natOpenAt > 3000) {
-      setTimeout(function () { nativeOpen(facing); }, 500);
-    }
+    alive = ctl.signal.aborted; // 主动停的不算故障
+  }
+  if (!alive && !els.camScreen.classList.contains('hidden') && performance.now() - natOpenAt > 3000) {
+    setTimeout(function () { nativeOpen(facing); }, 500); // ≥3s 退避,别把相机搅死
   }
 }
 
 function findBytes(a, b1, b2, from) {
   for (var i = from || 0; i < a.length - 1; i++) if (a[i] === b1 && a[i + 1] === b2) return i;
   return -1;
+}
+var NO_BYTES = new Uint8Array(0);
+// 取出 buf 里最后一张完整 JPEG(SOI…EOI)和它后面的残余;一张都没有返回 null。
+// 开头/帧间的分节头与残缺尾巴不算帧。ponytail: 线性找边界,帧 ~130KB、≤30fps,够用
+function latestFrame(buf) {
+  var frame = null, from = 0;
+  for (;;) {
+    var s = findBytes(buf, 0xFF, 0xD8, from);
+    if (s < 0) return { frame: frame, rest: NO_BYTES }; // 没有新帧开头:之前全是分节头垃圾,丢
+    var e = findBytes(buf, 0xFF, 0xD9, s + 2);
+    if (e < 0) return { frame: frame, rest: buf.slice(s) }; // 尾巴是半帧,留着拼下一批
+    frame = buf.slice(s, e + 2);
+    from = e + 2;
+  }
 }
 
 // 传感器横帧 → 旋转 90° 画进竖立画布;后摄 90°(顺转),前摄 270°(逆转)。镜像仍交给
@@ -1822,7 +1964,9 @@ function natDraw(bm) {
     natCv.width = bm.height;
     natCv.height = bm.width;
     try {
-      els.video.srcObject = natCv.captureStream(24);
+      var ns = natCv.captureStream(24), old = els.video.srcObject;
+      if (old && old !== ns) old.getTracks().forEach(function (t) { t.stop(); }); // 换分辨率(前后摄)旧帧流轨道要停,否则越积越多吃 CPU
+      els.video.srcObject = ns;
       els.video.play().catch(function () {});
     } catch (e) {}
   }
@@ -1831,6 +1975,57 @@ function natDraw(bm) {
   else { natCtx.translate(natCv.width, 0); natCtx.rotate(Math.PI / 2); }
   natCtx.drawImage(bm, 0, 0);
 }
+
+/* 定焦锁定常驻标:点按=锁死到下次点按/拍照/翻转/重开。不标出来,用户挪了机器只会觉得"对不准" */
+function fmtM(m) { return (m >= 1 ? m.toFixed(1) : m.toFixed(2)).replace(/\.?0+$/, '') + 'm'; }
+function lockHide() { natLock = null; els.lockTag.classList.add('hidden'); }
+function lockShow(m) {
+  natLock = m;
+  els.lockTag.textContent = '🔒 已锁焦 ' + fmtM(m) + ' · 点击解除';
+  els.lockTag.classList.remove('hidden');
+}
+els.lockTag.addEventListener('click', function () {
+  lockHide();
+  if (NATIVE) STAMPCAM.setManual({ diopter: -1 }).catch(function () {}); // 交回连续对焦
+});
+
+/* 变焦(仅原生):点按钮 1→2→4→1 循环,取景框内双指捏合连续调(1~4×) */
+function zoomLabel() { els.zoomBtn.textContent = (+settings.zoom.toFixed(1)) + '×'; }
+function setZoom(z) {
+  settings.zoom = Math.min(4, Math.max(1, Math.round(z * 10) / 10));
+  zoomLabel();
+  if (NATIVE) STAMPCAM.setZoom({ ratio: settings.zoom }).catch(function () {});
+}
+els.zoomBtn.addEventListener('click', function () {
+  var next = [2, 4].find(function (x) { return x > settings.zoom + 0.05; });
+  setZoom(next || 1);
+});
+var pinchUntil = 0, pinchPtrs = {}, pinch0 = null, pinchAt = 0;
+var vfBox = els.video.parentNode;
+vfBox.addEventListener('pointerdown', function (e) {
+  if (!NATIVE) return;
+  pinchPtrs[e.pointerId] = [e.clientX, e.clientY];
+  var ps = Object.keys(pinchPtrs).map(function (k) { return pinchPtrs[k]; });
+  if (ps.length === 2) pinch0 = { d: Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]), z: settings.zoom, last: settings.zoom };
+});
+vfBox.addEventListener('pointermove', function (e) {
+  if (!pinchPtrs[e.pointerId]) return;
+  pinchPtrs[e.pointerId] = [e.clientX, e.clientY];
+  var ps = Object.keys(pinchPtrs).map(function (k) { return pinchPtrs[k]; });
+  if (!pinch0 || ps.length < 2) return;
+  var d = Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]);
+  if (d > 20) pinch0.last = pinch0.z * d / pinch0.d;
+  if (d > 20 && performance.now() - pinchAt > 90) { pinchAt = performance.now(); setZoom(pinch0.last); } // 限频:每次都是一条相机请求
+});
+['pointerup', 'pointercancel'].forEach(function (t) {
+  vfBox.addEventListener(t, function (e) {
+    delete pinchPtrs[e.pointerId];
+    if (!pinch0) return;
+    if (Math.round(pinch0.last * 10) / 10 !== settings.zoom) setZoom(pinch0.last); // 抬手补齐终值:限频窗口内的最后一次移动不吃亏
+    pinch0 = null;
+    pinchUntil = performance.now() + 400; // 捏合后的抬手不当作点按对焦
+  });
+});
 
 async function torchSet(v) {
   if (NATIVE) {
@@ -1907,16 +2102,11 @@ function afParabola(dLo, dB, dHi, sLo, sB, sHi) {
 // ponytail: 假设扫描期间场景与曝光基本静止(稳定场景实测帧间噪声±1.5%);
 // 曝光大变时稳定判据等满超时兜底、峰不显著交回连续对焦;rVFC 不可用退固定驻留两帧取大
 async function tapFocus(cx, cy) {
-  if (NATIVE) { // 原生扫描定焦:resolve 即锁定完成,黄环确认;锁到下次点按/翻转/重开
-    try {
-      await STAMPCAM.tapFocus({ x: cx, y: cy });
-      els.focusRing.classList.remove('on', 'locked');
-      void els.focusRing.offsetWidth;
-      els.focusRing.classList.add('locked');
-      setTimeout(function () { els.focusRing.classList.remove('locked'); }, 600);
-    } catch (e) {}
+  if (NATIVE) { // 原生扫描定焦:resolve 即锁定(对焦环/锁定标由点击处统一画);锁到下次点按/拍照/翻转/重开
     lastFocus = 0;
-    return;
+    try { var r = await STAMPCAM.tapFocus({ x: cx, y: cy }); } catch (e) { return false; }
+    lockShow((r && r.meters) || 0);
+    return true;
   }
   if (afBusy || !stream) return;
   var t = stream.getVideoTracks()[0];
@@ -2015,7 +2205,9 @@ async function tapFocus(cx, cy) {
 }
 
 els.camScreen.addEventListener('click', function (e) {
-  if (e.target.closest('button') || e.target !== els.video || !els.video.videoWidth) return;
+  if (performance.now() < pinchUntil) return; // 刚捏合过:这一下不是点按对焦
+  // 美颜预览开着时 video 是 visibility:hidden,点击会落到容器上——容器同样算取景区
+  if (e.target.closest('button') || (e.target !== els.video && e.target !== vfBox) || !els.video.videoWidth) return;
   var r = els.video.getBoundingClientRect();
   var vw = els.video.videoWidth, vh = els.video.videoHeight;
   var k = Math.max(r.width / vw, r.height / vh);
@@ -2025,17 +2217,31 @@ els.camScreen.addEventListener('click', function (e) {
   if (els.video.classList.contains('mirrored')) vx = 1 - vx;
   els.focusRing.style.left = (e.clientX - r.left) + 'px';
   els.focusRing.style.top = (e.clientY - r.top) + 'px';
-  els.focusRing.classList.remove('on');
+  els.focusRing.classList.remove('focusing', 'locked');
   void els.focusRing.offsetWidth;
-  els.focusRing.classList.add('on');
-  if (!afBusy) afWait = tapFocus(vx, vy).catch(function () {}); // afWait 给快门等对焦用;忙时不覆盖在跑的那次
+  els.focusRing.querySelector('i').textContent = '对焦中';
+  els.focusRing.classList.add('focusing');
+  var p = afBusy ? null : tapFocus(vx, vy).catch(function () {}); // afWait/快门等对焦用;忙时不覆盖在跑的那次
+  afWait = p;
+  if (NATIVE) natAfWait = p;
+  if (!p) return;
+  p.then(function (ok) { // 扫完:白环脉动收起,黄环报锁定的距离
+    els.focusRing.classList.remove('focusing');
+    if (!ok && NATIVE) return; // 原生没锁上(相机没开等):不假装锁了
+    els.focusRing.querySelector('i').textContent = NATIVE ? '已锁焦 ' + fmtM(natLock) : '清晰';
+    void els.focusRing.offsetWidth;
+    els.focusRing.classList.add('locked');
+  });
 });
 
 var startSeq = 0; // 假起自愈会并发发起多次起流:只认最后一次,迟到的旧流直接丢弃
 async function restart(want) {
   if (NATIVE) return nativeOpen(want); // 原生通道:起相机+帧泵,不走 getUserMedia
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camWhy = 'fail'; vfStatus(); return false; }
   var seq = ++startSeq;
+  camStarting = true; camWhy = '';
+  lockHide();
+  vfStatus();
   try {
     var s = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: want, width: { ideal: 1280 }, height: { ideal: 1280 } },
@@ -2046,7 +2252,7 @@ async function restart(want) {
     stream = s;
     facing = want;
     afMem.d = 0; afMem.exp = 0; // 新轨道:重触记忆作废
-    flashMode = 'off'; els.torchBtn.classList.remove('on'); // 新轨道补光默认关
+    flashMode = 'off'; syncTorch(); // 新轨道补光默认关
     els.video.classList.remove('live');
     els.video.srcObject = s;
     els.video.classList.toggle('mirrored', want === 'user');
@@ -2054,26 +2260,35 @@ async function restart(want) {
     if (lastFocus > 0) applyFocus(lastFocus);
     return true;
   } catch (e) {
+    if (seq === startSeq) camWhy = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError') ? 'perm' : 'fail';
     return false;
+  } finally {
+    if (seq === startSeq) { camStarting = false; vfStatus(); }
   }
 }
 
 async function startCamera() {
-  if (!(await restart(facing))) toast('相机不可用,点击左下角用相片做邮票');
+  // 起不来时取景框里有常驻的状态层说明原因;没相机也不耽误用照片做票(导入按钮在左上角)
+  if (!(await restart(facing))) toast('相机不可用,点左上角 🖼️ 导入照片也能做邮票');
 }
 
 // 补光分摄位:后摄走 LED(torch 常亮 / 闪光=拍摄瞬间 LED 亮一下,真闪光灯);
 // 前摄没 LED,走屏幕补光(全屏白 0.55s,脸贴近屏幕才有效——Web 无法调屏幕亮度)
 var flashMode = 'off';
 function flashModes() { return facing === 'user' ? ['off', 'screen'] : ['off', 'torch', 'flash']; }
+// 档位写进图标:手电/闪光/屏幕补光一眼可辨(以前三档同一个 🔦,只能靠 toast 分)
+function syncTorch() {
+  els.torchBtn.classList.toggle('on', flashMode !== 'off');
+  els.torchBtn.textContent = { torch: '🔦', flash: '⚡', screen: '💡' }[flashMode] || '🔦';
+}
 els.torchBtn.addEventListener('click', async function () {
   var list = flashModes();
   var next = list[(list.indexOf(flashMode) + 1) % list.length] || 'off';
   flashMode = next;
-  els.torchBtn.classList.toggle('on', flashMode !== 'off');
+  syncTorch();
   if (flashMode === 'torch') {
     if (await torchSet(true)) toast('常亮补光开');
-    else { flashMode = 'off'; els.torchBtn.classList.remove('on'); toast('这台设备不支持常亮补光'); }
+    else { flashMode = 'off'; syncTorch(); toast('这台设备不支持常亮补光'); }
   } else {
     torchSet(false);
     toast(flashMode === 'screen' ? '屏幕补光:自拍时脸贴近屏幕' : flashMode === 'flash' ? '拍照时闪光' : '补光已关');
@@ -2483,6 +2698,7 @@ function faceToCanvas(bb, sw, sh, mirror) {
 els.video.addEventListener('playing', function () {
   els.video.classList.add('live');
   updateVfFrame();
+  vfStatus(); // 出画面了,立刻收掉状态层(不等 2s 一次的看门狗)
 });
 
 /* 退后台再回来:系统会把相机轨道掐成 ended,自动重开 */
@@ -2498,19 +2714,14 @@ document.addEventListener('visibilitychange', function () {
   else els.video.play().catch(function () {});
 });
 
-/* 取景邮票框:按 grabFrame 的中央 3:4 裁切换算到屏幕坐标;
-   唇形/爱心没有 CSS 形状,用圆角近似示意(ponytail: 示意框,非逐齿精确) */
+/* 取景邮票框:贴窗内沿的示意线,随外形/内窗设置实时变化 */
+/* 取景邮票框/九宫格:取景窗本身就是成片区域(3:4),两层直接铺满窗(内缩 5px),不需要量算。
+   唇形没有 CSS 形状,用圆角近似示意(ponytail: 示意框,非逐齿精确) */
 function updateVfFrame() {
-  var vw = els.video.videoWidth, vh = els.video.videoHeight;
-  if (!vw || els.camScreen.classList.contains('hidden')) { els.vfWrap.classList.add('hidden'); els.grid9.classList.add('hidden'); return; }
-  els.grid9.classList.toggle('hidden', settings.grid !== '1');
-  var dw = els.video.clientWidth, dh = els.video.clientHeight;
-  var k = Math.max(dw / vw, dh / vh);
-  var tr = 660 / 880;
-  var cw = Math.min(vw, vh * tr) * k, ch = Math.min(vh, vw / tr) * k;
-  els.vfWrap.classList.remove('hidden');
-  els.vfWrap.style.cssText = 'width:' + cw + 'px;height:' + ch + 'px;left:' + (dw - cw) / 2 + 'px;top:' + (dh - ch) / 2 + 'px';
-  // 单框示意:外沿=邮票边界,即齿孔中心线;孔内侧才是成片画面(留 7% 余量的信息放进裁切环节)
+  var on = !!els.video.videoWidth && !els.camScreen.classList.contains('hidden');
+  els.vfWrap.classList.toggle('hidden', !on);
+  els.grid9.classList.toggle('hidden', !on || settings.grid !== '1');
+  // 外沿=邮票边界,即齿孔中心线;孔内侧才是成片画面(留 7% 余量的信息放进裁切环节)
   els.vfOuter.style.borderRadius = ({ rect: 0, rounded: '7%', oval: '50%', lips: '42% 42% 48% 48%' })[settings.shape] || 0;
 }
 window.addEventListener('resize', updateVfFrame);
@@ -2525,7 +2736,8 @@ function watchDarkness() {
   var dark = 0, retried = false, warned = false, stall = 0, stallRetried = false;
   setInterval(function () {
     if (els.camScreen.classList.contains('hidden')) { dark = 0; stall = 0; return; }
-    if (NATIVE) { // 原生通道:video 由帧泵喂,帧停 3s 即整链重开(natOpening 防重叠捶打)
+    vfStatus(); // 顺带同步取景状态层(2s 一次兜底;首帧到达时帧泵会立刻收掉)
+    if (NATIVE) { // 原生通道:帧停 3s 即整链重开(natOpening 防重叠捶打)
       if (!natOpening && performance.now() - natLastFrame > 3000) nativeOpen(facing);
       return;
     }
@@ -2556,8 +2768,9 @@ function watchDarkness() {
 var shooting = false;
 async function shutter() {
   if (afBusy) { try { await afWait; } catch (e) {} } // 点对焦后立刻按快门:等扫完直接出片,不再拒拍
+  if (NATIVE && natAfWait) { try { await natAfWait; } catch (e) {} } // 同理:扫描中按快门等锁定,否则拍到半途档位(糊)
   if (shooting) return;
-  if (!els.video.videoWidth) { toast('相机没准备好,试试左下角导入照片'); return; }
+  if (!els.video.videoWidth) { toast('相机没准备好,可用左上角 🖼️ 导入照片'); return; }
   var fire = async function (blink) {
     shooting = true; // 原生取帧有 await 间隙,先占位防连拍重入
     if (blink) { // 快门白闪只在非屏闪模式来一次:屏闪本身保持白屏,不再叠第二下
@@ -2568,6 +2781,7 @@ async function shutter() {
     var mirror = facing === 'user';
     var sw, sh, frame;
     if (NATIVE) { // 原生全幅 JPEG(已按传感器方向转正),不走预览帧
+      lockHide(); // 拍完原生侧回连续对焦(拍完=重新构图),锁定标同步收掉
       var shot = null;
       try { shot = await STAMPCAM.capture(); } catch (e) {}
       var img = null;
@@ -2594,11 +2808,11 @@ async function shutter() {
         roll: mirror ? -lastFaceBox.roll : lastFaceBox.roll
       };
     }
-    shooting = true;
     segmentPhoto(frame).then(function (mk) { // 分割同步跑,失败返回 null 走伪景深
-      shooting = false;
-      beginStamp(processPhoto(frame, faceData, mk));
-    });
+      try { beginStamp(processPhoto(frame, faceData, mk)); }
+      catch (err) { toast('这张处理不了,再拍一次试试'); }
+      shooting = false; // 成败都复位:以前处理一抛异常 shooting 永远为 true,快门从此按不动
+    }, function () { shooting = false; toast('这张处理不了,再拍一次试试'); });
   };
   if (flashMode === 'screen') { // 先亮屏 0.55s 给脸补光,取帧后再暗下来
     els.flash.classList.add('fill');
@@ -2618,10 +2832,16 @@ async function shutter() {
   fire(true);
 }
 
-/* 定时拍摄:倒计时结束自动快门 */
-var counting = false;
+/* 定时拍摄:倒计时结束自动快门;倒计时中再点一下快门=取消 */
+var counting = false, countT = 0;
 function handleShutter() {
-  if (counting) return;
+  if (counting) {
+    clearTimeout(countT);
+    els.countdown.classList.add('hidden');
+    counting = false;
+    toast('已取消定时');
+    return;
+  }
   if (settings.timer > 0) runCountdown(settings.timer, shutter);
   else shutter();
 }
@@ -2638,24 +2858,59 @@ function runCountdown(sec, done) {
     }
     els.countdown.innerHTML = '<span>' + n + '</span>';
     n--;
-    setTimeout(tick, 1000);
+    countT = setTimeout(tick, 1000);
   })();
 }
 
 /* ============ 邮册 ============ */
+/* 存储两级:IndexedDB(容量按百 MB 计,正常都走它);IDB 打不开(file:// 等)才退回 localStorage
+   (≈5MB,约 30 枚就满)。老数据在 localStorage:IDB 首次打开且为空时整体迁入,写成功才删旧键。
+   ponytail: 存 dataURL 字符串而非 Blob(与旧格式同构,迁移零转换);几百枚内够用,
+   再多该换 Blob + 分页渲染 */
 var ALBUM_KEY = 'stampAlbumV1';
 var album = [];
 try { album = JSON.parse(localStorage.getItem(ALBUM_KEY)) || []; } catch (e) { album = []; }
+var idb = null;
+try {
+  var rq = indexedDB.open('stampCamera', 1);
+  rq.onupgradeneeded = function () { rq.result.createObjectStore('album'); };
+  rq.onsuccess = function () {
+    idb = rq.result;
+    var gs = albumStore().getAll();
+    gs.onsuccess = function () {
+      var fresh = !gs.result.length;
+      if (!fresh) album = gs.result.sort(function (a, b) { return a.id < b.id ? 1 : -1; }); // id 以时间戳开头:新的在前
+      var s = fresh && album.length ? albumStore('readwrite') : null;
+      if (s) {
+        album.forEach(function (st) { s.put(st, st.id); });
+        s.transaction.oncomplete = function () { try { localStorage.removeItem(ALBUM_KEY); } catch (e) {} };
+      } else if (!fresh) { try { localStorage.removeItem(ALBUM_KEY); } catch (e) {} } // 迁过了,清掉残留副本
+      updateBadge();
+      if (!els.albumScreen.classList.contains('hidden')) renderAlbum();
+    };
+  };
+} catch (e) {}
 
-// ponytail: 整册存 localStorage(≈5MB,单枚约 150KB);超限就提示清理,升级路径是 IndexedDB 存 Blob。
-function persist() {
-  try {
-    localStorage.setItem(ALBUM_KEY, JSON.stringify(album));
-    return true;
-  } catch (e) {
-    toast('邮册满了,删几枚旧邮票吧');
-    return false;
+function albumStore(mode) {
+  try { return idb.transaction('album', mode || 'readonly').objectStore('album'); } catch (e) { return null; }
+}
+function persist() { // 增/改后整册落盘;返回 false=没存上(调用方回滚)
+  var s = albumStore('readwrite');
+  if (!s) {
+    try { localStorage.setItem(ALBUM_KEY, JSON.stringify(album)); return true; }
+    catch (e) { toast('邮册满了,删几枚旧邮票吧'); return false; }
   }
+  album.forEach(function (st) { s.put(st, st.id); });
+  s.transaction.onabort = s.transaction.onerror = function () { toast('邮册没存上,再试一次'); };
+  return true;
+}
+function removeStamps(ids) { // 删除并落盘
+  album = album.filter(function (x) { return ids.indexOf(x.id) < 0; });
+  var s = albumStore('readwrite');
+  if (s) ids.forEach(function (id) { s.delete(id); });
+  else persist();
+  updateBadge();
+  renderAlbum();
 }
 
 function updateBadge() {
@@ -2729,7 +2984,9 @@ function renderAlbum() {
     var cell = document.createElement('div');
     cell.className = 'cell' + (selecting && selIds[st.id] ? ' sel' : '');
     var img = document.createElement('img');
-    img.src = st.img;
+    img.src = st.thumb || st.img; // 老条目没缩略图才用原图
+    img.loading = 'lazy';
+    img.decoding = 'async';
     img.alt = '邮票';
     img.addEventListener('click', function () {
       if (selecting) toggleSel(st.id); else openViewer(st);
@@ -2741,8 +2998,13 @@ function renderAlbum() {
   els.albumCount2.textContent = album.length ? '(' + album.length + ')' : '';
 }
 
-function composeStoreJpeg() {
-  return composeOutput().toDataURL('image/jpeg', 0.82);
+// 邮册网格用缩略图(宽 220):几十枚全解码原图会把内存吃爆、滚动也卡
+function thumbOf(cv) {
+  var t = document.createElement('canvas');
+  t.width = 220;
+  t.height = Math.max(1, Math.round(220 * cv.height / cv.width));
+  t.getContext('2d').drawImage(cv, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.8);
 }
 
 function flyToAlbum(src) {
@@ -2767,9 +3029,11 @@ function flyToAlbum(src) {
 
 function saveStamp() {
   if (current.saved || !current.photo) return;
+  var full = composeOutput();
   var item = {
     id: Date.now() + '-' + Math.random().toString(36).slice(2, 7),
-    img: composeStoreJpeg(),
+    img: full.toDataURL('image/jpeg', 0.82),
+    thumb: thumbOf(full),
     date: new Date().toISOString()
   };
   album.unshift(item);
@@ -2777,7 +3041,7 @@ function saveStamp() {
   current.saved = true;
   els.saveBtn.disabled = true;
   els.saveBtn.textContent = '✓ 已在邮册'; // 留在票屏:还能下载/分享/寄语,走时用重拍或返回键
-  flyToAlbum(item.img);
+  flyToAlbum(item.thumb);
   toast('已收进应用内邮册 📮 可继续下载/分享');
   updateBadge();
 }
@@ -2880,17 +3144,32 @@ function ts() {
 function canvasBlob(cv) {
   return new Promise(function (res) { cv.toBlob(res, 'image/png'); });
 }
+function blobToDataURL(blob) {
+  return new Promise(function (res) {
+    if (!blob) return res('');
+    var fr = new FileReader();
+    fr.onload = function () { res(fr.result); };
+    fr.onerror = function () { res(''); };
+    fr.readAsDataURL(blob);
+  });
+}
 function dataURLBlob(url) {
   var p = url.split(','), mime = p[0].match(/:(.*?);/)[1], bin = atob(p[1]);
   var u8 = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return new Blob([u8], { type: mime });
 }
-// 带图系统分享 → 纯文本系统分享 → 存入系统相册(dataURL 走 <a download>,壳内由
-// 原生 DownloadListener 落盘),逐级兜底;不再走图片剪贴板(WebView 里假成功粘贴不出)
+// APK 内 → 原生系统分享面板(微信/QQ 直接选;WebView 没有 Web Share)→ 纯文本系统分享 →
+// 存入系统相册(dataURL 走 <a download>,壳内由原生 DownloadListener 落盘),逐级兜底
 async function shareImage(blob, name) {
   var title = settings.issuer || '邮票相机';
   var text = '把美好邮给你 📮';
+  if (NATIVE) {
+    var b64 = (await blobToDataURL(blob)).split(',')[1];
+    if (b64) {
+      try { await STAMPCAM.share({ b64: b64, name: name }); return; } catch (e) {} // 面板弹不出来再走下面兜底
+    }
+  }
   if (blob) {
     try {
       var file = new File([blob], name, { type: blob.type });
@@ -2904,8 +3183,8 @@ async function shareImage(blob, name) {
     try { await navigator.share({ title: title, text: text }); return; }
     catch (e) { if (e && e.name === 'AbortError') return; }
   }
-  var fr = new FileReader();
-  var url = await new Promise(function (res) { fr.onload = function () { res(fr.result); }; fr.readAsDataURL(blob); });
+  var url = await blobToDataURL(blob);
+  if (!url) { toast('图片生成失败,请重试'); return; }
   download(url, name);
   toast('已存入系统相册(Pictures/邮票相机),去微信/QQ 发给朋友吧');
 }
@@ -3406,7 +3685,9 @@ els.cardMsgInput.addEventListener('input', function () {
 els.timerBtn.addEventListener('click', function () {
   settings.timer = settings.timer === 0 ? 3 : (settings.timer === 3 ? 5 : 0);
   els.timerBtn.classList.toggle('on', settings.timer > 0);
-  toast(settings.timer ? '定时 ' + settings.timer + ' 秒' : '定时关闭');
+  els.timerBadge.textContent = settings.timer; // 秒数挂在按钮角上,不用记 toast
+  els.timerBadge.classList.toggle('hidden', !settings.timer);
+  toast(settings.timer ? '定时 ' + settings.timer + ' 秒 · 倒计时中再点快门可取消' : '定时关闭');
 });
 els.drawerClose.addEventListener('click', closeDrawer);
 els.drawerMask.addEventListener('click', closeDrawer);
@@ -3437,7 +3718,9 @@ els.fileInput.addEventListener('change', function () {
         if (lms && lms.length) fd = { pts: lms.map(function (q) { return [q.x, q.y]; }) };
       } catch (e) {}
     }
-    segmentPhoto(frame).then(function (mk) { beginStamp(processPhoto(frame, fd, mk)); });
+    segmentPhoto(frame).then(function (mk) {
+      try { beginStamp(processPhoto(frame, fd, mk)); } catch (err) { toast('这张图处理不了'); }
+    }, function () { toast('这张图处理不了'); });
     URL.revokeObjectURL(url);
   };
   img.onerror = function () { toast('这张图读不出来'); URL.revokeObjectURL(url); };
@@ -3446,7 +3729,7 @@ els.fileInput.addEventListener('change', function () {
 els.retakeBtn.addEventListener('click', function () {
   current.batch = [];
   current.view = 'stamp';
-  show(els.camScreen);
+  backToCam();
 });
 els.saveBtn.addEventListener('click', saveStamp);
 els.editBtn.addEventListener('click', function () { openDrawer(); });
@@ -3494,11 +3777,12 @@ function buildDoodleChips() {
     function (d) { doodleColor = d.c; buildDoodleChips(); });
 }
 function openDoodle() {
-  var r = els.stampCanvas.getBoundingClientRect();
-  els.doodleCv.width = Math.round(r.width * devicePixelRatio);
-  els.doodleCv.height = Math.round(r.height * devicePixelRatio);
-  els.doodleCv.style.width = r.width + 'px';
-  els.doodleCv.style.height = r.height + 'px';
+  viewScale = 1; panX = 0; panY = 0; settings.stampAngle = 0; applyStampAngle(); // 涂鸦层按未变换的票面铺:先收掉缩放/旋转(以前放大后点寄语整层错位)
+  var w = els.stampCanvas.offsetWidth, h = els.stampCanvas.offsetHeight; // 布局尺寸,不受显影/弹跳动画的 transform 影响
+  els.doodleCv.width = Math.round(w * devicePixelRatio);
+  els.doodleCv.height = Math.round(h * devicePixelRatio);
+  els.doodleCv.style.width = w + 'px';
+  els.doodleCv.style.height = h + 'px';
   els.doodleCv.getContext('2d').setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   doodling = true;
   buildDoodleChips();
@@ -3581,14 +3865,12 @@ els.selDelBtn.addEventListener('click', function () {
   var n = Object.keys(selIds).length;
   if (!n) { toast('先选几枚邮票'); return; }
   if (!confirm('撕掉这 ' + n + ' 枚邮票?')) return;
-  album = album.filter(function (x) { return !selIds[x.id]; });
-  persist();
-  updateBadge();
+  removeStamps(Object.keys(selIds));
   setSelecting(false);
   toast('已从邮册移除');
 });
-els.backBtn.addEventListener('click', function () { show(els.camScreen); });
-els.emptyBackBtn.addEventListener('click', function () { show(els.camScreen); });
+els.backBtn.addEventListener('click', backToCam);
+els.emptyBackBtn.addEventListener('click', backToCam);
 els.viewerClose.addEventListener('click', closeViewer);
 
 // 看大图左右滑:左滑下一张(更旧)、右滑上一张(更新),免去退出再点
@@ -3617,10 +3899,7 @@ els.viewerDownload.addEventListener('click', function () {
 els.viewerDelete.addEventListener('click', function () {
   if (!viewing) return;
   if (confirm('撕掉这枚邮票?')) {
-    album = album.filter(function (x) { return x.id !== viewing.id; });
-    persist();
-    renderAlbum();
-    updateBadge();
+    removeStamps([viewing.id]);
     closeViewer();
     toast('已从邮册移除');
   }
@@ -3770,10 +4049,27 @@ els.kissFile.addEventListener('change', function () {
   img.src = url;
 });
 
+/* ============ 抽屉分类条 ============ */
+// [按钮文字, 节标题前缀]:一点就滚到对应节(27 节要滑 4~6 屏,靠手滑找不到)。
+// 只留 6 类保证单行放得下(360px 窄屏也不溢出):纸品在外观之后、吻痕在邮戳之后,顺着往下就是
+[['模板', '模板'], ['美颜', '滤镜'], ['贴饰', '贴饰'], ['文字', '邮资面值'], ['外观', '纸面'], ['邮戳', '邮戳样式']].forEach(function (n) {
+  els.drawerNav.appendChild(chip(n[0], false, function () {
+    var sec = [].find.call(document.querySelectorAll('#drawer .sec-t'), function (t) { return t.textContent.indexOf(n[1]) === 0; });
+    if (sec) els.drawer.querySelector('.drawer-panel').scrollTo({ top: sec.parentNode.offsetTop - els.drawerNav.offsetHeight - 4, behavior: 'smooth' });
+  }));
+});
+
 /* ============ 启动 ============ */
-applyTemplate(idOf(TEMPLATES, DEFAULT_TEMPLATE));
+var savedSet = loadSettings();
+applyTemplate(idOf(TEMPLATES, savedSet ? savedSet.tplId : DEFAULT_TEMPLATE));
+if (savedSet) { // 上次的定制整体恢复(mergeSettings 已剔除失效项);模板只负责兜没存过的字段
+  settings = savedSet;
+  applyStyleCommon();
+}
 els.cardMsgInput.value = settings.cardMsg;
 syncTextAngle();
+zoomLabel();
+if (NATIVE) els.zoomBtn.classList.remove('hidden'); // 变焦靠原生裁切,网页路径不提供
 startCamera();
 watchDarkness();
 updateBadge();

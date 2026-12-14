@@ -19,7 +19,12 @@
   拍照后自动回连续(拍完=重新构图);定稿教训:停泊 2.5s 就交回连续会被 HAL 把
   焦点拉回中心(点按被撤销),中景"峰不可辨回连续"=白点,两者都是"点了没反应"
   的直接元凶(用户真机反馈+复现定位)
-- Android:`邮票相机-debug.apk`(12.7MB)debug 签名,已在 vivo 真机端到端验证;
+- 全面审计(界面/功能/操作,详见已完成末条):取景窗固定 3:4=成片比例(所见即所得)、
+  定制设置跨启动保留、数字变焦 1~4×(按钮循环/双指捏合)、邮册迁 IndexedDB+缩略图、
+  APK 内分享走系统面板、相机权限走 Capacitor 权限 API+取景状态层(启动中/无权限/
+  失败+重试)、帧泵"最新帧优先"、手电/变焦不破定焦锁定、返回键直接回相机、抽屉分类导航条
+- Android:`邮票相机-debug.apk`(约 16MB,包名带 .debug 后缀,与正式版并存互不覆盖)
+  debug 签名,已在 vivo/红米 真机端到端验证;
   MediaPipe(wasm+人脸/分割模型)打包在 vendor/ 经 www 进 APK,加载失败自动降级
 - 工作流:AGENTS.md / WRAP.md / TODO.md 就位(本文件),双电脑同步
 
@@ -87,12 +92,36 @@
       真机验证:点近物从无穷远拉回到正确距离(清晰度 2.1 倍)、torch、前摄镜像、
       全幅拍照出票 1.5s、录屏对照预览正立无坏色;帧流 ~23.5fps 960 档
 - [x] 下载/分享改透明纯票(用户定稿):齿孔打穿孔外全透明,像真邮票;
-      原"贴纸"按钮功能重复已删;桌布版只留邮册存档(composeStoreJpeg)。
+      原"贴纸"按钮功能重复已删;桌布版只留邮册存档(现为 thumbOf 缩略图)。
       真机验证:下载 PNG 边缘 alpha 呈齿/孔交替,票面 255 四角 0
+- [x] 全面审计落地(界面/功能/操作 20+ 项,红米 onyx 真机验证):
+      界面——取景窗固定 3:4(=成片比例:任意比例相机帧经 object-fit:cover 恰好露出
+      中央 3:4,旧 cover 点击映射原样成立);对焦环对焦中脉冲、锁定转金黄并带距离标签,
+      顶部「🔒 已锁焦 0.13m · 点击解除」胶囊;取景状态层(启动中/没权限/没起来+重试)
+      取代黑屏干等;右上角变焦胶囊;定时秒数角标;抽屉 6 项分类导航条(sticky,点击跳节)
+      功能——定制设置跨启动保留(settingsV1 + mergeSettings 纯函数清洗:下线 id 剔除、
+      定时/连拍模式不跨启动、损坏回默认);修 stampSize 默认值写成数字 1 被兜底成首档
+      "小巧"(默认票小 15%)的旧 bug;数字变焦 1~4×(原生裁传感器中央,1× 不带裁切键、
+      与基线请求逐字节一致);邮册迁 IndexedDB(store 'album',localStorage 回退+一次性
+      迁移,写成功才删旧键)+宽 220 缩略图;APK 分享改系统分享面板(FileProvider+
+      ACTION_SEND,失败兜底老路);相机权限走 Capacitor 权限 API;帧泵 latestFrame 只解码
+      最后一张完整 JPEG(丢积压防滞后),非相机屏只排空不解码;起流失败 500ms 自动重连、
+      起流中翻转/重开请求排队;原生 previewBuilder 统一构造预览请求,手电/变焦保持手动档
+      操作——点按=锁定并常驻距离标签(点标签解除),快门等对焦完成(实测 ~860ms)再拍;
+      返回键在邮票屏/邮册屏直接回相机(重拍同),返回栈不再层层增长;定时倒计时再点快门
+      取消;寄语画布每次打开复位缩放/平移;手电图标随模式切换(🔦常亮/⚡闪光/💡屏幕)
+      验证:IAB 假 StampCam 插件+假 MJPEG 流端到端;真机锁定 0.13m、锁定中开手电/切
+      变焦仍手动档、2×/4× 成片与取景一致、系统分享面板弹出、权限固定拒绝→提示+重试、
+      正式版拍照→存册→杀进程重启仍在;test.js 9/9(新增 mergeSettings/latestFrame 两组)
 
 ## 待办
 
 - [中] iOS 版(需 Mac + Xcode + 开发者账号,`npx cap add ios`)
+- [低] 审计遗留建议(评估后未做,按需再排):①MJPEG 帧流的 socket 写仍在相机线程,
+      帧率高时可能拖慢取景回调 → 拆独立发送线程 ②全幅 JPEG 经桥传 base64 的耗时
+      未量化,嫌慢可改原生落盘只传路径 ③删除确认框按钮是英文 OK/Cancel(Capacitor
+      内置 AlertDialog,要中文得自画确认层) ④双指捏合变焦只在桌面单指模拟验证过,
+      真机多触点待试 ⑤网页路径"相机起不来"toast 与状态层提示重复
 
 ## 已知坑点
 
@@ -106,6 +135,17 @@
 - 项目路径含中文:`android/gradle.properties` 已加 `android.overridePathCheck=true`
 - vivo 安装 adb 包会弹"安全守护"确认,需勾选+继续安装(可自动化点击)
 - vivo 相机服务偶发挂死(getUserMedia 60s 无响应),force-stop 重开即恢复
-- Android WebView 只暴露后摄:翻转镜头在 APK 内天然不可用(已有 toast 降级)
+- Android WebView 只暴露后摄:仅网页/iOS 回退路径如此,APK 内 v5 原生通道后前后摄都可用
+- 定制存档恢复:mergeSettings(null,…) 返回的是默认值拷贝而非 null,loadSettings 必须先判
+  localStorage 有没有存档——否则"首次启动"被当成"有存档",模板内容被清空
+- MIUI 正式版覆盖安装后会重弹相机权限框(自动化脚本的点击会点到对话框上),adb 验证前
+  先看 `dumpsys package <pkg>` 的 grant 状态
+- uiautomator dump 在显影动画等画面变动期间拿不到空闲状态会失败(ui.xml 是旧的):
+  检测"dumped"字样并重试;取坐标按 resource-id 匹配(emoji 在 dump 里是 `&#128238;` 形式)
+- 模拟"用户固定拒绝权限":`pm set-permission-flags <pkg> android.permission.CAMERA
+  user-fixed`(真人在手机旁顺手点了允许,就点不出拒绝分支)
+- ZCode 内嵌浏览器自动化假象:定时器约 1 秒一拍、CSS 动画/smooth 滚动不推进、
+  canvas.toBlob 一帧约 1 秒、evaluate 内 await 超 3 秒会超时 → 用确定性手法绕
+  (预填流、动画 finish()、记录 scrollTo 目标、多步短 evaluate);假 fetch 桩必须响应 abort
 - 定制抽屉加新选项的套路:往 CORE 区对应表加一行 → buildChips 自动出芯片
   → test.js 的表断言自动校验;改 drawPrint 后必跑 `node test.js`(齿孔安全区断言)

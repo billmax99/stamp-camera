@@ -101,6 +101,10 @@ function arc(h, W, H) {
     assert.ok(s.fs > 0 && s.fs <= 1.5, `跟脸贴饰 ${s.id} fs 越界`);
   }
   for (const s of SIZE_PRESETS) assert.ok(s.k > 0.5 && s.k < 1.5, `邮票大小越界: ${JSON.stringify(s)}`);
+  { // 默认档位必须是表内 id:曾写成数字 1,被 idOf 兜底成首档"小巧",默认票就小了 15%
+    const sm = html.match(/stampSize: '([^']+)'/);
+    assert.ok(sm && SIZE_PRESETS.some(s => s.id === sm[1]), 'settings.stampSize 默认值必须是 SIZE_PRESETS 里的 id');
+  }
   assert.ok(SHOOT_MODES.some(s => s.id === 'single') && SHOOT_MODES.some(s => s.id === 'sheet4'), '拍摄模式需含单张与四连张');
   assert.ok(PRODUCTS.some(p => p.id === 'stamp'), '纸品需含单枚邮票');
   assert.strictEqual(new Set(PRODUCTS.map(p => p.id)).size, PRODUCTS.length, '纸品 id 需唯一');
@@ -159,4 +163,63 @@ function arc(h, W, H) {
   console.log(`✓ 对焦抛物线顶点:对称峰=${v1.toFixed(2)} 偏左峰=${v2.toFixed(2)},不凹/出界正确拒精修`);
 }
 
-console.log('OK: 7/7 组断言通过');
+// 8) 定制存档清洗:mergeSettings(纯函数,跨启动恢复定制用)
+{
+  const fm = html.match(/function mergeSettings[\s\S]*?\n}/);
+  assert.ok(fm, 'index.html 里找不到 mergeSettings');
+  (0, eval)(fm[0]);
+  const base = {
+    issuer: '', paper: 'ivory', stampSize: 'm', thin: 0, stickers: [], wear: [], timer: 0, shootMode: 'single',
+    zoom: 1, textSel: 'value', markPos: 'random',
+    textPos: { value: { dx: 0, dy: 0, rot: 0 }, issuer: { dx: 0, dy: 0, rot: 0 } }
+  };
+  const refs = { ids: { paper: PAPERS, stampSize: SIZE_PRESETS, markPos: MARK_POS }, lists: { stickers: STICKERS, wear: WEAR }, skip: { timer: 1, shootMode: 1 } };
+  const m = mergeSettings({
+    issuer: '中国邮政', paper: 'noir', stampSize: 'l', thin: 35, stickers: ['crown', 'ghost'], wear: ['fold', 'nope'],
+    timer: 5, shootMode: 'sheet4', zoom: 9, textSel: 'issuer', markPos: 'custom',
+    textPos: { value: { dx: 12, dy: -3, rot: 5 }, issuer: { dx: 0, dy: 0, rot: 0 } }
+  }, base, refs);
+  assert.strictEqual(m.paper, 'noir', '合法选项 id 应保留');
+  assert.strictEqual(m.stampSize, 'l', '合法档位 id 应保留');
+  assert.strictEqual(m.issuer, '中国邮政', '文案应保留');
+  assert.deepStrictEqual(m.stickers, ['crown'], '已下线的贴饰 id 应被剔除');
+  assert.deepStrictEqual(m.wear, ['fold'], '已下线的做旧 id 应被剔除');
+  assert.strictEqual(m.timer, 0, '定时是一次性状态,不跨启动');
+  assert.strictEqual(m.shootMode, 'single', '连拍模式是一次性状态,不跨启动');
+  assert.strictEqual(m.zoom, 4, '变焦应夹到 1~4');
+  assert.strictEqual(m.textSel, 'issuer');
+  assert.strictEqual(m.textPos.value.dx, 12, '文字摆放应保留');
+  const bad = mergeSettings({ paper: 'hologram', thin: '35', stampSize: 3, textPos: null, zoom: '2x', textSel: 'zzz' }, base, refs);
+  assert.strictEqual(bad.paper, 'ivory', '不存在的选项 id 应回默认');
+  assert.strictEqual(bad.stampSize, 'm', '类型/取值不合法的档位应回默认');
+  assert.strictEqual(bad.thin, 0, '类型不符的字段应丢弃');
+  assert.strictEqual(bad.textPos, base.textPos, 'textPos 结构损坏应回默认');
+  assert.strictEqual(bad.zoom, 1, '类型不符的变焦应回默认');
+  assert.strictEqual(bad.textSel, 'value', '非法 textSel 应回默认');
+  assert.strictEqual(mergeSettings(null, base, refs).issuer, '', '没有存档时原样返回默认值');
+  assert.strictEqual(mergeSettings('junk', base, refs).paper, 'ivory', '存档不是对象时原样返回默认值');
+  console.log('✓ 定制存档清洗:合法项保留、下线项剔除、一次性状态不跨启动、损坏结构回默认');
+}
+
+// 9) 帧流切帧:latestFrame 只取最后一张完整 JPEG(纯函数,原生 MJPEG 帧泵用)
+{
+  const fb = html.match(/function findBytes[\s\S]*?\n}/), fl = html.match(/function latestFrame[\s\S]*?\n}/), nb = html.match(/var NO_BYTES = [^\n]*;/);
+  assert.ok(fb && fl && nb, 'index.html 里找不到 findBytes/latestFrame/NO_BYTES');
+  (0, eval)(nb[0]); (0, eval)(fb[0]); (0, eval)(fl[0]);
+  const jpeg = (tag) => [0xFF, 0xD8, ...tag, 0xFF, 0xD9];
+  const hdr = [0x2D, 0x2D, 0x73]; // "--s":帧间的分节头
+  let r = latestFrame(new Uint8Array([...hdr, ...jpeg([1]), ...hdr, ...jpeg([2, 2]), 0xFF, 0xD8, 7]));
+  assert.deepStrictEqual([...r.frame], jpeg([2, 2]), '攒了多帧时应只取最后一张完整帧');
+  assert.deepStrictEqual([...r.rest], [0xFF, 0xD8, 7], '半帧尾巴要留给下一批拼接');
+  r = latestFrame(r.rest);
+  assert.strictEqual(r.frame, null, '没有完整帧时返回 null');
+  assert.deepStrictEqual([...r.rest], [0xFF, 0xD8, 7], '半帧原样保留');
+  r = latestFrame(new Uint8Array([...hdr, ...jpeg([9])]));
+  assert.deepStrictEqual([...r.frame], jpeg([9]));
+  assert.strictEqual(r.rest.length, 0, '完整帧之后的分节头垃圾应丢弃');
+  r = latestFrame(new Uint8Array(0));
+  assert.strictEqual(r.frame, null);
+  console.log('✓ 帧流切帧:多帧取最新、半帧保留续拼、分节头丢弃');
+}
+
+console.log('OK: 9/9 组断言通过');

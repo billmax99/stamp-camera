@@ -15,6 +15,7 @@ local.md
 
 # 调试临时文件
 debug-*.png
+debug-*.js
 ui.xml
 
 # 签名密钥(绝不进库)

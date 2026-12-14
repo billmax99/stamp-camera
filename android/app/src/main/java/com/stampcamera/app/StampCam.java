@@ -1,8 +1,12 @@
 package com.stampcamera.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
+import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -11,23 +15,28 @@ import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
-import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Base64;
 import android.util.Size;
-import android.view.Surface;
+
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ServerSocket;
@@ -36,17 +45,18 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 
 /**
- * 原生 Camera2 相机引擎:WebView getUserMedia 在红米/vivo 上 single-shot 对焦是假动作
- * (回 ok 镜头不动),此插件把对焦交还 HAL——点按 = AF/AE 区域 + AF_TRIGGER,由相机
- * 自己的对比度/相位检测引擎找峰。预览不再直接用 getUserMedia:相机帧经 MJPEG 裸流
- * (127.0.0.1 随机端口,WebView 对环回地址有 mixed-content 豁免)送到 JS,由页面
- * canvas.captureStream 回喂 <video>,美颜/人脸/裁切管线零改动。
- * 借鉴墨影相机 CameraEngine 的两个实证教训:点按请求与预览请求的控制项保持一致
- * (帧率档缺失会让 HAL 切裁切路径,表现为焦段突变);拍摄不必等 afState 收敛
- * (continuous-picture 取景阶段早已收敛)。
- * ponytail: 单连接单客户端;帧流 ~30fps 960 档 JPEG 质量 75,再高的预览帧率收益递减
+ * 原生 Camera2 相机引擎:WebView getUserMedia 在红米/vivo 上点按对焦是假动作(single-shot 与
+ * AF_TRIGGER 都回 ok 但镜头不动),此插件把相机整体接管。预览经 MJPEG 裸流(127.0.0.1 随机端口,
+ * WebView 对环回地址有 mixed-content 豁免)送到 JS,由页面 canvas.captureStream 回喂 <video>,
+ * 美颜/人脸/裁切管线零改动;拍照直出全幅 JPEG。
+ * 借鉴墨影相机 CameraEngine 的实证教训:所有预览类请求的控制面保持一致(帧率档缺失会让 HAL
+ * 切裁切路径,表现为焦段突变);拍摄不必等 afState 收敛。
+ * ponytail: 单连接单客户端;帧流 ~30fps 960 档 JPEG 质量 85,再高的预览帧率收益递减;
+ * socket 写在相机线程上(页面读得慢时靠 TCP 缓冲兜着),要彻底解耦再拆独立发送线程
  */
-@CapacitorPlugin(name = "StampCam")
+@CapacitorPlugin(name = "StampCam", permissions = {
+    @Permission(alias = "camera", strings = { Manifest.permission.CAMERA })
+})
 public class StampCam extends Plugin {
     private CameraDevice device;
     private CameraCharacteristics ch;
@@ -57,6 +67,7 @@ public class StampCam extends Plugin {
     private Handler cam;
     private String facing = "back";
     private volatile boolean openPending = false;
+    private volatile float zoom = 1f;         // 数字变焦倍率:预览/对焦扫描/拍照同一裁切
 
     // MJPEG 服务
     private ServerSocket server;
@@ -95,7 +106,8 @@ public class StampCam extends Plugin {
     /** 点按对焦:x/y 为取景内容(已旋转竖直、已去镜像)的归一化坐标 [0,1]。
      * 本机(onyx)实测 AF_TRIGGER+区域是假动作(镜头 2s 纹丝不动),唯一听管的是
      * manual LENS_FOCUS_DISTANCE——把扫描下沉到原生层近→远扫档选峰(与网页版 v4
-     * 同算法,但没有 WebView 约束协商开销),扫完停 2.5s 回连续对焦 */
+     * 同算法,但没有 WebView 约束协商开销)。扫完定焦锁定(sticky),直到下次点按/拍照/翻转/重开。
+     * 每次调用必定回话:resolve {best, meters}=锁定成功;resolve 空=被新点按顶替或相机关闭 */
     @PluginMethod
     public void tapFocus(PluginCall call) {
         Double x = call.getDouble("x"), y = call.getDouble("y");
@@ -123,8 +135,8 @@ public class StampCam extends Plugin {
     }
 
     // ---------------- 对焦扫描(独立线程:onFrame 在相机线程更新分数,这里只等待) ----------------
-    private int sweepGen = 0;
-    private int openGen = 0;
+    private volatile int sweepGen = 0;       // 变化 = 在跑的扫描作废(新点按/相机关闭)
+    private volatile int openGen = 0;
     private volatile Rect sweepRect = null;  // 非空 = onFrame 要给这个区域打分
     private volatile double sweepScore = 0;  // 最近一帧的区域清晰度
     private volatile double sweepScoreTs = 0;
@@ -139,15 +151,16 @@ public class StampCam extends Plugin {
             double[] scores = new double[STOPS.length];
             int measured = 0;
             sweepRect = region;
-            for (int i = 0; i < STOPS.length && gen == sweepGen; i++) {
+            for (int i = 0; i < STOPS.length; i++) {
+                if (gen != sweepGen) { call.resolve(); return; } // 被顶替/相机关闭:立刻收工,但必须回话
                 applyDistance(STOPS[i]);
-                scores[i] = settleScore(i == 0 ? 650 : 500);
+                scores[i] = settleScore(i == 0 ? 650 : 500, gen);
+                if (gen != sweepGen) { call.resolve(); return; }
                 measured = i + 1;
                 double max = 0;
                 for (int j = 0; j <= i; j++) max = Math.max(max, scores[j]);
                 if (i >= 1 && scores[i] < max * 0.65) break; // 峰在身后
             }
-            if (gen != sweepGen) return;
             int bi = 0;
             for (int i = 1; i < scores.length; i++) if (scores[i] > scores[bi]) bi = i;
             double bs = scores[bi];
@@ -163,7 +176,7 @@ public class StampCam extends Plugin {
             if (bi == 0) { // 峰在首档:真峰可能更靠前(首档与次档之间),补测对数中点
                 double mid = Math.sqrt(STOPS[0] * STOPS[1]);
                 applyDistance(mid);
-                double s2 = settleScore(500);
+                double s2 = settleScore(500, gen);
                 dbg.add("mid" + String.format("%.2f", mid) + ":" + String.format("%.4f", s2));
                 if (s2 > bs) { bs = s2; best = mid; }
             }
@@ -171,11 +184,12 @@ public class StampCam extends Plugin {
                 double vd = parabola(STOPS[bi - 1], STOPS[bi], STOPS[bi + 1], scores[bi - 1], scores[bi], scores[bi + 1]);
                 if (vd > 0 && Math.abs(Math.log(vd / best)) > Math.log(1.12)) {
                     applyDistance(vd);
-                    double s2 = settleScore(500);
+                    double s2 = settleScore(500, gen);
                     dbg.add("vtx" + String.format("%.2f", vd) + ":" + String.format("%.4f", s2));
                     if (s2 > bs) { bs = s2; best = vd; }
                 } else if (vd > 0) dbg.add("vtxSkip" + String.format("%.2f", vd));
             }
+            if (gen != sweepGen) { call.resolve(); return; }
             applyDistance(best);
             dbg.add("best" + String.format("%.2f", best));
             sweepLast = String.join(" ", dbg);
@@ -184,17 +198,18 @@ public class StampCam extends Plugin {
             r.put("best", best); // 折合米数,给 UI 显示"已锁定"
             r.put("meters", best > 0 ? Math.round(100.0 / best) / 100.0 : 0);
             call.resolve(r);
-        } catch (Exception ignore) {
-            sweepRect = null;
+        } catch (Exception e) {
+            if (gen == sweepGen) sweepRect = null;
+            call.reject("对焦扫描失败: " + e.getMessage()); // 以前异常时不回话,页面侧的等待会永远挂着
         }
     }
 
     /** 等镜头到位并取稳定真值:连 3 帧波动<5% 且满 220ms(镜头机械行程 170~350ms,
-     * 窗口太短会读到行程中值、峰位滞后一档),超时取尾均值 */
-    private double settleScore(long budget) throws InterruptedException {
+     * 窗口太短会读到行程中值、峰位滞后一档),超时取尾均值;扫描被顶替即提前返回 */
+    private double settleScore(long budget, int gen) throws InterruptedException {
         long t0 = System.currentTimeMillis();
         double s1 = 0, s2 = 0, s3 = 0;
-        while (System.currentTimeMillis() - t0 < budget) {
+        while (System.currentTimeMillis() - t0 < budget && gen == sweepGen) {
             Thread.sleep(20);
             if (sweepScoreTs < t0) continue;          // 还没有本档新帧
             s1 = s2; s2 = s3; s3 = sweepScore;
@@ -208,8 +223,7 @@ public class StampCam extends Plugin {
 
     private void applyDistance(double diopter) {
         try {
-            CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            b.addTarget(frameReader.getSurface());
+            CaptureRequest.Builder b = previewBuilder();
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, (float) diopter);
             parkedDiopter = (float) diopter;
@@ -219,18 +233,49 @@ public class StampCam extends Plugin {
     }
 
     private void restoreContinuous() {
+        parkedDiopter = -1;
+        refreshPreview(null);
+    }
+
+    /** 按当前状态(锁定/连续 + 手电)重发预览请求:手电、变焦改控制项都走这里,
+     * 谁都不会顺手把对焦锁冲回连续(以前 setTorch 用 baseControls,锁着焦一开手电预览就跑了,
+     * 而拍照仍按旧距离——预览与成片对不上) */
+    private void refreshPreview(PluginCall call) {
         try {
-            CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-            b.addTarget(frameReader.getSurface());
-            baseControls(b);
-            parkedDiopter = -1;
+            CaptureRequest.Builder b = previewBuilder();
+            if (parkedDiopter >= 0) {
+                b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
+                b.set(CaptureRequest.LENS_FOCUS_DISTANCE, parkedDiopter);
+            } else baseControls(b);
             applyFlash(b);
             session.setRepeatingRequest(b.build(), resultCb, cam);
-        } catch (Exception ignore) {}
+            if (call != null) call.resolve();
+        } catch (Exception e) {
+            if (call != null) call.reject("相机未开");
+        }
     }
 
     private void applyFlash(CaptureRequest.Builder b) {
         if (torchOn) b.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH);
+    }
+
+    /** 数字变焦:裁传感器中央 1/zoom 区域,预览流/对焦打分/成片同一裁切。
+     * 1× 不带裁切键——请求与验证过的基线逐字节一致,变焦出问题也波及不到默认档 */
+    private void setCrop(CaptureRequest.Builder b) {
+        if (zoom <= 1.001f) return;
+        Rect a = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+        if (a == null) return;
+        int w = Math.round(a.width() / zoom), h = Math.round(a.height() / zoom);
+        b.set(CaptureRequest.SCALER_CROP_REGION, new Rect(
+            a.centerX() - w / 2, a.centerY() - h / 2, a.centerX() - w / 2 + w, a.centerY() - h / 2 + h));
+    }
+
+    /** 预览类请求的共同起点:挂帧流 surface + 变焦裁切;锁焦/连续/手电各自在此之上叠控制项 */
+    private CaptureRequest.Builder previewBuilder() throws CameraAccessException {
+        CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+        b.addTarget(frameReader.getSurface());
+        setCrop(b);
+        return b;
     }
 
     /** 对数空间抛物线顶点(0=不凹/出界);与网页版 afParabola 同式 */
@@ -279,6 +324,7 @@ public class StampCam extends Plugin {
                 }
                 CaptureRequest.Builder b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                 b.addTarget(stillReader.getSurface());
+                setCrop(b); // 成片与取景同一裁切
                 if (parkedDiopter >= 0) { // 停泊手动档:拍照同距离,不跑焦
                     b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
                     b.set(CaptureRequest.LENS_FOCUS_DISTANCE, parkedDiopter);
@@ -307,32 +353,29 @@ public class StampCam extends Plugin {
         r.put("maxAf", ch == null ? null : ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF));
         r.put("orient", ch == null ? null : ch.get(CameraCharacteristics.SENSOR_ORIENTATION));
         r.put("sweep", sweepLast);
+        r.put("zoom", zoom);
+        r.put("parked", parkedDiopter); // ≥0 = 镜头正停在手动距离(定焦锁定中)
         call.resolve(r);
     }
 
-    /** diopter>=0 = 手动定距(0=无穷远);<0 = 回连续对焦 */
+    /** diopter>=0 = 手动定距(0=无穷远);<0 = 回连续对焦(页面"解除锁定"也走这里) */
     @PluginMethod
     public void setManual(PluginCall call) {
         Double d = call.getDouble("diopter", -1.0);
-        CameraCaptureSession s = session;
-        CameraDevice dev = device;
-        if (s == null || dev == null) { call.reject("相机未开"); return; }
+        if (session == null || device == null) { call.reject("相机未开"); return; }
         camPost(() -> {
-            try {
-                CaptureRequest.Builder b = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                b.addTarget(frameReader.getSurface());
-                if (d >= 0) {
-                    b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF);
-                    b.set(CaptureRequest.LENS_FOCUS_DISTANCE, d.floatValue());
-                } else {
-                    b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
-                }
-                s.setRepeatingRequest(b.build(), resultCb, cam);
-                call.resolve();
-            } catch (Exception e) {
-                call.reject("setManual: " + e.getMessage());
-            }
+            parkedDiopter = d >= 0 ? d.floatValue() : -1; // 与拍照/手电共用同一份"当前停在哪"的状态
+            refreshPreview(call);
         });
+    }
+
+    /** 数字变焦 1~4×;没开相机时只记下,下次 open 生效 */
+    @PluginMethod
+    public void setZoom(PluginCall call) {
+        Double z = call.getDouble("ratio", 1.0);
+        zoom = (float) Math.max(1.0, Math.min(4.0, z == null ? 1.0 : z));
+        if (session == null || device == null) { call.resolve(); return; }
+        camPost(() -> refreshPreview(call));
     }
 
     private final CameraCaptureSession.CaptureCallback resultCb = new CameraCaptureSession.CaptureCallback() {
@@ -349,23 +392,55 @@ public class StampCam extends Plugin {
     public void setTorch(PluginCall call) {
         Boolean on = call.getBoolean("on", false);
         torchOn = on;
-        CameraCaptureSession s = session;
-        CameraDevice d = device;
-        if (s == null || d == null) { call.reject("相机未开"); return; }
+        if (session == null || device == null) { call.reject("相机未开"); return; }
         Boolean has = ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
         if (has == null || !has) { call.reject("无闪光灯"); return; }
-        camPost(() -> {
-            try {
-                CaptureRequest.Builder b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                b.addTarget(frameReader.getSurface());
-                baseControls(b);
-                b.set(CaptureRequest.FLASH_MODE, on ? CaptureRequest.FLASH_MODE_TORCH : CaptureRequest.FLASH_MODE_OFF);
-                s.setRepeatingRequest(b.build(), resultCb, cam);
-                call.resolve();
-            } catch (Exception e) {
-                call.reject("setTorch: " + e.getMessage());
+        camPost(() -> refreshPreview(call));
+    }
+
+    /** 申请相机权限(取景状态层"去开启相机权限"按钮调用);返回 {granted} */
+    @PluginMethod
+    public void askCamera(PluginCall call) {
+        if (hasCamPermission()) { answerCamera(call, true); return; }
+        requestPermissionForAlias("camera", call, "cameraAnswer");
+    }
+    @PermissionCallback
+    private void cameraAnswer(PluginCall call) { answerCamera(call, hasCamPermission()); }
+    private boolean hasCamPermission() {
+        return getContext().checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+    private static void answerCamera(PluginCall call, boolean granted) {
+        JSObject r = new JSObject();
+        r.put("granted", granted);
+        call.resolve(r);
+    }
+
+    /** 系统分享面板:图片落缓存目录 → FileProvider content:// → ACTION_SEND 选择器(微信/QQ 直接选)。
+     * WebView 里没有 Web Share,这是 APK 内唯一能"真分享"的路 */
+    @PluginMethod
+    public void share(PluginCall call) {
+        String b64 = call.getString("b64");
+        String name = call.getString("name", "stamp.png").replaceAll("[/\\\\]", "_");
+        if (b64 == null || b64.isEmpty()) { call.reject("缺图片"); return; }
+        try {
+            File dir = new File(getContext().getCacheDir(), "shares");
+            File[] olds = dir.listFiles(); // 分享面板是异步读文件的:只清一小时前的旧图
+            if (olds != null) for (File o : olds) if (System.currentTimeMillis() - o.lastModified() > 3600_000L) o.delete();
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("建不了缓存目录");
+            File f = new File(dir, name);
+            try (FileOutputStream os = new FileOutputStream(f)) {
+                os.write(Base64.decode(b64, Base64.DEFAULT));
             }
-        });
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+            Intent it = new Intent(Intent.ACTION_SEND)
+                .setType(name.endsWith(".jpg") || name.endsWith(".jpeg") ? "image/jpeg" : "image/png")
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            getActivity().startActivity(Intent.createChooser(it, "分享邮票"));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("share: " + e.getMessage());
+        }
     }
 
     // ---------------- 内部:相机生命周期 ----------------
@@ -386,6 +461,7 @@ public class StampCam extends Plugin {
     @SuppressLint("MissingPermission")
     private void openCamera(String want, PluginCall call) {
         try {
+            if (!hasCamPermission()) { fail(call, "无相机权限"); return; } // 快速失败:别去碰相机服务,页面按权限缺失提示
             CameraManager mgr = getContext().getSystemService(CameraManager.class);
             if (mgr == null) { fail(call, "无相机服务"); return; }
             int lens = "front".equals(want) ? CameraMetadata.LENS_FACING_FRONT : CameraMetadata.LENS_FACING_BACK;
@@ -412,8 +488,7 @@ public class StampCam extends Plugin {
                                 @Override public void onConfigured(CameraCaptureSession ses) {
                                     session = ses;
                                     try {
-                                        base = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
-                                        base.addTarget(frameReader.getSurface());
+                                        base = previewBuilder();
                                         baseControls(base);
                                         session.setRepeatingRequest(base.build(), resultCb, cam);
                                         startServer();
@@ -438,11 +513,11 @@ public class StampCam extends Plugin {
 
     private void fail(PluginCall call, String msg) {
         openPending = false;
+        openGen++; // 这次已回话:作废它自己的看门狗,别 4s 后再拒一次
         call.reject(msg);
     }
 
-    /** 预览/点按/拍照共用的控制组:全部只声明 AF 连续 + AE 自动,谁都不多带参数,
-     *  避免 HAL 因控制面差异切流(墨影实证:帧率档不一致会导致焦段突变) */
+    /** 连续对焦 + 自动曝光的基线控制组 */
     private void baseControls(CaptureRequest.Builder b) {
         b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
         b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON);
@@ -588,6 +663,8 @@ public class StampCam extends Plugin {
     }
 
     private void closeInternal() {
+        sweepGen++; // 在跑的对焦扫描作废(否则它会挪到新会话上继续拉镜片,停在过期的距离)
+        sweepRect = null;
         stopServer();
         try { if (session != null) session.close(); } catch (Exception ignore) {}
         try { if (device != null) device.close(); } catch (Exception ignore) {}
