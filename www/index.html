@@ -3846,7 +3846,8 @@ els.doodleCv.addEventListener('pointermove', function (ev) {
 });
 window.addEventListener('resize', function () { if (doodling) closeDoodle(); }); // 转屏后叠层会错位,直接退出
 els.shareBtn.addEventListener('click', async function () {
-  shareImage(await canvasBlob(composeStamp()), filePrefix() + '_' + ts() + '.png');
+  // 分享用带背景版:透明纯票发到微信会被铺成白底,齿孔(靠透明表现)就看不见了
+  shareImage(await canvasBlob(composeOutput()), filePrefix() + '_' + ts() + '.png');
 });
 els.viewerShare.addEventListener('click', function () {
   if (viewing) shareImage(dataURLBlob(viewing.img), '邮票_' + (viewing.date || '').slice(0, 10) + '.jpg');
