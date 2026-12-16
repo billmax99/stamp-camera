@@ -3115,6 +3115,15 @@ function composeStamp() {
   return c;
 }
 
+function composeShare() { // 分享用:透明纯票 + 轮廓投影。齿孔靠透明表现,微信会把透明铺成白底,
+  // 票面又是浅色——没有阴影齿形就看不见;投影会渗进齿孔里把齿形衬出来(真邮票贴在纸上也是这样)
+  var src = composeStamp(), pad = 14, c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = src.width + pad * 2; c.height = src.height + pad * 2;
+  g.shadowColor = 'rgba(60,40,20,.55)'; g.shadowBlur = 6; g.shadowOffsetY = 2;
+  g.drawImage(src, pad, pad);
+  return c;
+}
+
 function composeOutput() {
   var src = els.stampCanvas;
   var a = (current.view === 'stamp' ? (settings.stampAngle || 0) : 0) * Math.PI / 180;
@@ -3846,8 +3855,7 @@ els.doodleCv.addEventListener('pointermove', function (ev) {
 });
 window.addEventListener('resize', function () { if (doodling) closeDoodle(); }); // 转屏后叠层会错位,直接退出
 els.shareBtn.addEventListener('click', async function () {
-  // 分享=透明纯票(用户定稿):齿孔真透明,放到哪都透出那边的底色,不加背景不加投影
-  shareImage(await canvasBlob(composeStamp()), filePrefix() + '_' + ts() + '.png');
+  shareImage(await canvasBlob(composeShare()), filePrefix() + '_' + ts() + '.png');
 });
 els.viewerShare.addEventListener('click', function () {
   if (viewing) shareImage(dataURLBlob(viewing.img), '邮票_' + (viewing.date || '').slice(0, 10) + '.jpg');
